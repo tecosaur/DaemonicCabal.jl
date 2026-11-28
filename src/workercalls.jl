@@ -15,7 +15,7 @@ const CtrlC = Union{InterruptException, Cancellation}
     Connection
 
 A daemon worker serving calls, through a `juliaclient` of its own;
-made by [`connect`](@ref), and closed with `close`.
+made by [`connect`](@ref), and closed with `close` (or once unreachable).
 """
 struct Connection
     address::Union{Nothing, String}
@@ -74,16 +74,19 @@ struct VersionMismatch <: Exception
 end
 
 """
-    connect(address = nothing; project, session, threads) -> Connection
+    connect(address = nothing; project, session, threads, revise) -> Connection
     connect(f, address = nothing; kw...)
 
 Connect to a warm daemon worker to call into: at the conductor at
 `address` (anything `juliaclient -a` takes), or the local one. The worker
-runs `project` (a path on its machine), in the `session` of that label if
-given (else in a module of the connection's own), from the pool of
+runs `project` (a path on its machine; locally, our active project by
+default, and `""` the default environment), in the `session` of that label
+if given (else in a module of the connection's own), from the pool of
 `threads`, on our Julia's minor version: the daemon's own Julia where that
 matches, else JuliaUp's channel for it. State persists from call to call.
-Given `f`, call `f(conn)` and close it after.
+With `revise` (by default the daemon's `JULIA_DAEMON_REVISE`), Revise
+applies source edits before each call. Given `f`, call `f(conn)` and close
+it after.
 
 # Examples
 ```julia
@@ -93,15 +96,24 @@ conn = DaemonicCabal.connect("server.example.com:9591"; project = "~/work/Analys
 close(conn)
 ```
 """
-function connect(address = nothing; project = nothing, session = nothing, threads = nothing)
+function connect(address = nothing; project = caller_project(address), session = nothing,
+                 threads = nothing, revise::Union{Nothing, Bool} = nothing)
     switches = String[]
     isnothing(address) || append!(switches, ("-a", address))
     isnothing(project) || push!(switches, "--project=$project")
     isnothing(session) || push!(switches, "--session=$session")
     isnothing(threads) || append!(switches, ("-t", string(threads)))
+    isnothing(revise) || push!(switches, "--revise=$(if revise "yes" else "no" end)")
     # Last, so a client predating it still reads the switches before.
     push!(switches, "--julia=$(VERSION.major).$(VERSION.minor)")
     Connection(`$(client_symlink_path()) $switches -e $SERVE_CALLS`; address, project, session)
+end
+
+# Our environment for the local conductor, where it is no default one.
+function caller_project(address)
+    isnothing(address) || return nothing
+    active = Base.active_project()
+    if isnothing(active) || active == Base.load_path_expand("@v#.#") nothing else dirname(active) end
 end
 
 function connect(f::Function, address = nothing; kw...)

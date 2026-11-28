@@ -10,7 +10,8 @@
     serve_calls()
 
 Serve `DaemonicCabal.connect`'s worker calls on this client's stdin and
-stdout until its stdin ends, what they print going to its stderr.
+stdout until its stdin ends, what they print going to its stderr. A
+client with `--revise` has each call revised first.
 """
 function serve_calls()
     term = ACTIVE_TERM[]
@@ -21,7 +22,15 @@ function serve_calls()
     replyless = VirtualTerm(term.stdin, term.stderr, term.stderr, term.signals, term.term, term.sync_session,
                             term.terminfo, term.have_color, term.have_truecolor;
                             stdout_is_terminal = term.stderr_is_terminal, term.stderr_is_terminal)
-    @with ACTIVE_TERM => replyless serve_calls(term.stdin, output, CLIENT_MODULE[])
+    evaluate = if CLIENT_REVISES[]
+        function (thunk)
+            revise_code()
+            as_client_code(thunk)
+        end
+    else
+        as_client_code
+    end
+    @with ACTIVE_TERM => replyless serve_calls(term.stdin, output, CLIENT_MODULE[]; evaluate)
 end
 
 """

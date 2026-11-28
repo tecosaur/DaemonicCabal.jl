@@ -281,6 +281,7 @@ function runclient(client::ClientInfo, client_stdin::Union{StreamIO, TerminalInp
                       CLIENT_MODULE => mod,
                       CLIENT_RAW_STDOUT => (if client_stdout isa StreamIO client_stdout else nothing end),
                       CLIENT_INTERACTIVE => interactive,
+                      CLIENT_REVISES => wants_revise(client),
                       CLIENT_REPL => repl_ref,
                       CLIENT_RECORDING => recording,
                       REPLAY_TARGET => replay,
