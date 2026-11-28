@@ -78,7 +78,7 @@ Given `f`, call `f(conn)` and close it after.
 ```julia
 conn = DaemonicCabal.connect("server.example.com:9591"; project = "~/work/Analysis")
 @worker conn using Statistics
-@worker conn mean(data)
+@worker conn mean(\$data)
 close(conn)
 ```
 """
@@ -113,15 +113,13 @@ workercall(conn::Connection, f, args...; kwargs...) = request(conn, (:call, f, a
 """
     @worker conn expr
 
-Evaluate `expr` in `conn`'s worker, returning its value. `\$x` is `x`'s
-value here, spliced in. A call's arguments are ours, as if `\$`'d, and its
-function too where we have it (a bare or dotted name bound here), else
-theirs. Anything else is evaluated there, at top level.
+Evaluate `expr` in `conn`'s worker, at top level in its module, returning
+its value. `\$x` is `x`'s value here, spliced in; every other name is theirs.
 
 # Examples
 ```julia
 @worker conn using Statistics
-@worker conn mean(data)                # our `data`
+@worker conn mean(\$data)               # our `data`
 @worker conn begin                     # their `samples`, our `cutoff`
     kept = filter(>(\$cutoff), samples)
     (mean(kept), length(kept))
@@ -129,8 +127,7 @@ end
 ```
 """
 macro worker(conn, ex)
-    sent = if Meta.isexpr(ex, :call) sent_call(ex) else splice_values(ex) end
-    :($request($(esc(conn)), (:eval, $(esc(Expr(:quote, sent))))))
+    :($request($(esc(conn)), (:eval, $(esc(Expr(:quote, splice_values(ex)))))))
 end
 
 function Connection(cmd::Cmd; address = nothing, project = nothing, session = nothing)
@@ -271,47 +268,7 @@ end
 # quote's `$` is the far side's.
 splice_values(ex) = ex
 function splice_values(ex::Expr)
-    Meta.isexpr(ex, :$) && return here(only(ex.args))
+    Meta.isexpr(ex, :$) && return Expr(:$, Expr(:call, GlobalRef(Core, :QuoteNode), only(ex.args)))
     Meta.isexpr(ex, :quote) && return ex
     Expr(ex.head, map(splice_values, ex.args)...)
-end
-
-here(ex) = Expr(:$, Expr(:call, GlobalRef(Core, :QuoteNode), if Meta.isexpr(ex, :$) only(ex.args) else ex end))
-
-function sent_call(ex::Expr)
-    f, args... = ex.args
-    Expr(:call, sent_function(f), map(sent_argument, args)...)
-end
-
-function sent_function(f)
-    root = if f isa Symbol f elseif Meta.isexpr(f, :.) && first(f.args) isa Symbol first(f.args) end
-    isnothing(root) && return splice_values(f)
-    Expr(:$, Expr(:if, Expr(:isdefined, root), Expr(:call, GlobalRef(Core, :QuoteNode), f), QuoteNode(f)))
-end
-
-function sent_argument(arg)
-    if Meta.isexpr(arg, :parameters)
-        Expr(:parameters, map(sent_keyword, arg.args)...)
-    elseif Meta.isexpr(arg, :kw)
-        sent_keyword(arg)
-    elseif Meta.isexpr(arg, :...)
-        Expr(:..., here(only(arg.args)))
-    else
-        here(arg)
-    end
-end
-
-# A keyword's shorthand spelled out, as Julia reads it: `a.b` is `b = a.b`.
-function sent_keyword(arg)
-    if arg isa Symbol
-        Expr(:kw, arg, here(arg))
-    elseif Meta.isexpr(arg, :kw)
-        Expr(:kw, first(arg.args), here(last(arg.args)))
-    elseif Meta.isexpr(arg, :.) && last(arg.args) isa QuoteNode
-        Expr(:kw, last(arg.args).value, here(arg))
-    elseif Meta.isexpr(arg, :call) && first(arg.args) === :(=>)
-        Expr(:call, :(=>), map(here, arg.args[2:end])...)
-    else
-        sent_argument(arg)
-    end
 end
