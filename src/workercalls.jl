@@ -1,16 +1,16 @@
 # SPDX-FileCopyrightText: © 2026 TEC <contact@tecosaur.net>
 # SPDX-License-Identifier: MPL-2.0
 
-const SERVE_REMOTE = """
+const SERVE_CALLS = """
     let worker = Base.root_module(Base.PkgId(Base.UUID("73b1f5ce-f66a-45c6-8f4e-ee74572d910a"), "DaemonWorker"))
-        isdefined(worker, :serve_remote) || error("this daemon's worker predates remote calls: update DaemonicCabal there and run `DaemonicCabal.install()`")
-        worker.serve_remote()
+        isdefined(worker, :serve_calls) || error("this daemon's worker predates worker calls: update DaemonicCabal there and run `DaemonicCabal.install()`")
+        worker.serve_calls()
     end"""
 
 """
     Connection
 
-A daemon worker serving remote calls, through a `juliaclient` of its own;
+A daemon worker serving calls, through a `juliaclient` of its own;
 made by [`connect`](@ref), and closed with `close`.
 """
 struct Connection
@@ -24,13 +24,13 @@ struct Connection
 end
 
 """
-    RemoteException <: Exception
+    WorkerException <: Exception
 
-A remote call's exception: `exception` itself where it could be
+A worker call's exception: `exception` itself where it could be
 deserialized here (else `nothing`), and always `text`, its rendering with
-the remote backtrace.
+the worker's backtrace.
 """
-struct RemoteException <: Exception
+struct WorkerException <: Exception
     connection::String
     text::String
     exception::Any
@@ -49,12 +49,12 @@ end
 """
     VersionMismatch <: Exception
 
-A worker whose remote-call protocol, Julia, or `Serialization` format
+A worker whose call protocol, Julia, or `Serialization` format
 version (`theirs`) is incompatible with ours.
 """
 struct VersionMismatch <: Exception
     connection::String
-    ours::typeof(REMOTE_HELLO)
+    ours::typeof(CALL_HELLO)
     theirs::Any
 end
 
@@ -62,7 +62,7 @@ end
     connect(address = nothing; project, session, threads) -> Connection
     connect(f, address = nothing; kw...)
 
-Connect to a warm daemon worker for remote calls: at the conductor at
+Connect to a warm daemon worker to call into: at the conductor at
 `address` (anything `juliaclient -a` takes), or the local one. The worker
 runs `project` (a path on its machine), in the `session` of that label if
 given (else in a module of the connection's own), from the pool of
@@ -73,8 +73,8 @@ Given `f`, call `f(conn)` and close it after.
 # Examples
 ```julia
 conn = DaemonicCabal.connect("server.example.com:9591"; project = "~/work/Analysis")
-@remote conn using Statistics
-@remote conn mean(data)
+@worker conn using Statistics
+@worker conn mean(data)
 close(conn)
 ```
 """
@@ -86,7 +86,7 @@ function connect(address = nothing; project = nothing, session = nothing, thread
     isnothing(threads) || append!(switches, ("-t", string(threads)))
     # Last, so a client predating it still reads the switches before.
     push!(switches, "--julia=$(VERSION.major).$(VERSION.minor)")
-    Connection(`$(client_symlink_path()) $switches -e $SERVE_REMOTE`; address, project, session)
+    Connection(`$(client_symlink_path()) $switches -e $SERVE_CALLS`; address, project, session)
 end
 
 function connect(f::Function, address = nothing; kw...)
@@ -99,15 +99,15 @@ function connect(f::Function, address = nothing; kw...)
 end
 
 """
-    remotecall_fetch(conn::Connection, f, args...; kwargs...)
+    workercall(conn::Connection, f, args...; kwargs...)
 
 Call `f(args...; kwargs...)` in `conn`'s worker, returning its value. A
 named `f` goes by name, so must exist there.
 """
-remotecall_fetch(conn::Connection, f, args...; kwargs...) = request(conn, (:call, f, args, values(kwargs)))
+workercall(conn::Connection, f, args...; kwargs...) = request(conn, (:call, f, args, values(kwargs)))
 
 """
-    @remote conn expr
+    @worker conn expr
 
 Evaluate `expr` in `conn`'s worker, returning its value. `\$x` is `x`'s
 value here, spliced in. A call's arguments are ours, as if `\$`'d, and its
@@ -116,17 +116,17 @@ theirs. Anything else is evaluated there, at top level.
 
 # Examples
 ```julia
-@remote conn using Statistics
-@remote conn mean(data)                # our `data`
-@remote conn begin                     # their `samples`, our `cutoff`
+@worker conn using Statistics
+@worker conn mean(data)                # our `data`
+@worker conn begin                     # their `samples`, our `cutoff`
     kept = filter(>(\$cutoff), samples)
     (mean(kept), length(kept))
 end
 ```
 """
-macro remote(conn, ex)
-    remote_ex = if Meta.isexpr(ex, :call) remote_call(ex) else splice_values(ex) end
-    :($request($(esc(conn)), (:eval, $(esc(Expr(:quote, remote_ex))))))
+macro worker(conn, ex)
+    sent = if Meta.isexpr(ex, :call) sent_call(ex) else splice_values(ex) end
+    :($request($(esc(conn)), (:eval, $(esc(Expr(:quote, sent))))))
 end
 
 function Connection(cmd::Cmd; address = nothing, project = nothing, session = nothing)
@@ -145,13 +145,13 @@ function Connection(cmd::Cmd; address = nothing, project = nothing, session = no
         kill(process)
         err isa InterruptException && rethrow()
         # Undecodable, it is no hello of ours.
-        throw(VersionMismatch(description(conn), REMOTE_HELLO, nothing))
+        throw(VersionMismatch(description(conn), CALL_HELLO, nothing))
     end
-    is_compatible = hello isa typeof(REMOTE_HELLO) && hello[[1, 3]] == REMOTE_HELLO[[1, 3]] &&
+    is_compatible = hello isa typeof(CALL_HELLO) && hello[[1, 3]] == CALL_HELLO[[1, 3]] &&
         Base.thisminor(hello[2]) == Base.thisminor(VERSION)
     is_compatible && return conn
     close(conn)
-    throw(VersionMismatch(description(conn), REMOTE_HELLO, hello))
+    throw(VersionMismatch(description(conn), CALL_HELLO, hello))
 end
 
 Base.isopen(conn::Connection) = process_running(conn.process)
@@ -165,8 +165,8 @@ end
 Base.show(io::IO, conn::Connection) =
     print(io, "Connection(", description(conn), ", ", if isopen(conn) "open" else "closed" end, ")")
 
-function Base.showerror(io::IO, e::RemoteException)
-    print(io, "RemoteException on ", e.connection, ":\n", e.text)
+function Base.showerror(io::IO, e::WorkerException)
+    print(io, "WorkerException on ", e.connection, ":\n", e.text)
 end
 
 function Base.showerror(io::IO, e::ConnectionError)
@@ -177,8 +177,8 @@ end
 function Base.showerror(io::IO, e::VersionMismatch)
     print(io, "VersionMismatch: the worker at ", e.connection, " can't serve this DaemonicCabal: ")
     theirs = e.theirs
-    if !(theirs isa typeof(REMOTE_HELLO)) || first(theirs) != first(e.ours)
-        print(io, "its remote-call protocol differs; run `DaemonicCabal.install()` with the same DaemonicCabal on both machines")
+    if !(theirs isa typeof(CALL_HELLO)) || first(theirs) != first(e.ours)
+        print(io, "its call protocol differs; run `DaemonicCabal.install()` with the same DaemonicCabal on both machines")
     else
         print(io, "it runs Julia ", theirs[2], " (serialization format ", theirs[3], "), this ", e.ours[2],
               " (", e.ours[3], "); use the same Julia minor version on both, or a daemon there whose",
@@ -211,12 +211,12 @@ function request(conn::Connection, message)
             err isa InterruptException && rethrow()
             nothing
         end
-        throw(RemoteException(description(conn), text, exception))
+        throw(WorkerException(description(conn), text, exception))
     end
 end
 
 # Each frame sent has its reply read whole, a Ctrl-C meanwhile interrupting
-# the remote call instead, so the stream stays in step.
+# the worker call instead, so the stream stays in step.
 function exchange(conn::Connection, frame::Vector{UInt8})
     interrupted = false
     unsent = true
@@ -255,7 +255,7 @@ function description(conn::Connection)
     join(fields, ", ")
 end
 
-# `@remote`'s expression, as sent: `$x` becomes `x`'s value, here; a nested
+# `@worker`'s expression, as sent: `$x` becomes `x`'s value, here; a nested
 # quote's `$` is the far side's.
 splice_values(ex) = ex
 function splice_values(ex::Expr)
@@ -266,22 +266,22 @@ end
 
 here(ex) = Expr(:$, Expr(:call, GlobalRef(Core, :QuoteNode), if Meta.isexpr(ex, :$) only(ex.args) else ex end))
 
-function remote_call(ex::Expr)
+function sent_call(ex::Expr)
     f, args... = ex.args
-    Expr(:call, remote_function(f), map(remote_argument, args)...)
+    Expr(:call, sent_function(f), map(sent_argument, args)...)
 end
 
-function remote_function(f)
+function sent_function(f)
     root = if f isa Symbol f elseif Meta.isexpr(f, :.) && first(f.args) isa Symbol first(f.args) end
     isnothing(root) && return splice_values(f)
     Expr(:$, Expr(:if, Expr(:isdefined, root), Expr(:call, GlobalRef(Core, :QuoteNode), f), QuoteNode(f)))
 end
 
-function remote_argument(arg)
+function sent_argument(arg)
     if Meta.isexpr(arg, :parameters)
-        Expr(:parameters, map(remote_keyword, arg.args)...)
+        Expr(:parameters, map(sent_keyword, arg.args)...)
     elseif Meta.isexpr(arg, :kw)
-        remote_keyword(arg)
+        sent_keyword(arg)
     elseif Meta.isexpr(arg, :...)
         Expr(:..., here(only(arg.args)))
     else
@@ -290,7 +290,7 @@ function remote_argument(arg)
 end
 
 # A keyword's shorthand spelled out, as Julia reads it: `a.b` is `b = a.b`.
-function remote_keyword(arg)
+function sent_keyword(arg)
     if arg isa Symbol
         Expr(:kw, arg, here(arg))
     elseif Meta.isexpr(arg, :kw)
@@ -300,6 +300,6 @@ function remote_keyword(arg)
     elseif Meta.isexpr(arg, :call) && first(arg.args) === :(=>)
         Expr(:call, :(=>), map(here, arg.args[2:end])...)
     else
-        remote_argument(arg)
+        sent_argument(arg)
     end
 end

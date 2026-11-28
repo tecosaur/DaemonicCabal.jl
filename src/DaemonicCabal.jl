@@ -7,10 +7,10 @@ using BaseDirs
 using Pkg.Artifacts
 using Serialization
 
-export @remote, remotecall_fetch
+export @worker, workercall
 
 @static if VERSION >= v"1.11"
-    eval(Expr(:public, :install, :uninstall, :connect, :Connection, :RemoteException, :ConnectionError, :VersionMismatch))
+    eval(Expr(:public, :install, :uninstall, :connect, :Connection, :WorkerException, :ConnectionError, :VersionMismatch))
 end
 
 const EXE = Sys.iswindows() ? ".exe" : ""
@@ -26,10 +26,10 @@ const DEFAULTS = (
 
 include("installers/common.jl")
 
-# Remote calls
+# Worker calls
 
-include(joinpath(dirname(@__DIR__), "worker", "src", "remotewire.jl"))
-include("remote.jl")
+include(joinpath(dirname(@__DIR__), "worker", "src", "callwire.jl"))
+include("workercalls.jl")
 
 @static if Sys.islinux()
     include("installers/linux.jl")
@@ -59,11 +59,11 @@ BaseDirs.@promise_no_assign @doc """
 Run Julia code in warm, long-lived workers, through `juliaclient`: a drop-in
 replacement for `julia`.
 
-# Remote calls
+# Worker calls
 
 From any Julia session, [`connect`](@ref) to a worker, local or at a
-trusted daemon over TCP, and run code there with [`@remote`](@ref) or
-[`remotecall_fetch`](@ref), getting its value back. The worker runs the
+trusted daemon over TCP, and run code there with [`@worker`](@ref) or
+[`workercall`](@ref), getting its value back. The worker runs the
 caller's Julia minor version: the daemon's own Julia where that matches, else
 JuliaUp's channel for it.
 

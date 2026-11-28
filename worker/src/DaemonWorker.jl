@@ -65,14 +65,14 @@ end
 include("bufferedio.jl")
 @static VERSION >= v"1.11" && include("scopedio.jl")
 include("protocol.jl")
-include("remotewire.jl")
+include("callwire.jl")
 include("setup.jl")
 include("peek.jl")
 include("run.jl")
 @static if VERSION >= v"1.11"
-    include("remote.jl")
+    include("workercalls.jl")
 else
-    serve_remote() = error("remote calls need Julia 1.11 or newer on the worker; this one runs $VERSION")
+    serve_calls() = error("worker calls need Julia 1.11 or newer on the worker; this one runs $VERSION")
 end
 
 function __init__()

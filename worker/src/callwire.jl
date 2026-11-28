@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: © 2026 TEC <contact@tecosaur.net>
 # SPDX-License-Identifier: MPL-2.0
 
-# Remote-call frames (REMOTE.md), shared by DaemonicCabal and DaemonWorker:
+# Worker-call frames (WORKER_CALLS.md), shared by DaemonicCabal and DaemonWorker:
 # a u64 LE length, then a message serialized through its direction's own
 # serializer, which remembers the types it has received.
 
 # Protocol, Julia and serialization versions, a serving worker's first frame.
-const REMOTE_HELLO = (UInt32(1), VERSION, Serialization.ser_version)
+const CALL_HELLO = (UInt32(1), VERSION, Serialization.ser_version)
 
 # Stock `Serializer`'s fields, its `io` swapped per frame. `mod` stands in for
 # the far side's `Main`, both ways; a package named, but not loaded, is.

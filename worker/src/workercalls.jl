@@ -7,33 +7,33 @@
 # the client's code: a Ctrl-C reaching the loop around it is passed on.
 
 """
-    serve_remote()
+    serve_calls()
 
-Serve `DaemonicCabal.connect`'s remote calls on this client's stdin and
+Serve `DaemonicCabal.connect`'s worker calls on this client's stdin and
 stdout until its stdin ends, what they print going to its stderr.
 """
-function serve_remote()
+function serve_calls()
     term = ACTIVE_TERM[]
     output = CLIENT_RAW_STDOUT[]
     term.stdin isa StreamIO && !isnothing(output) ||
-        error("serve_remote needs a juliaclient run with piped stdin and stdout, not a terminal or --sync")
+        error("serve_calls needs a juliaclient run with piped stdin and stdout, not a terminal or --sync")
     # Its stdout is its stderr, so no redirect a call makes, or undoes, reaches the replies.
     replyless = VirtualTerm(term.stdin, term.stderr, term.stderr, term.signals, term.term, term.sync_session,
                             term.terminfo, term.have_color, term.have_truecolor;
                             stdout_is_terminal = term.stderr_is_terminal, term.stderr_is_terminal)
-    @with ACTIVE_TERM => replyless serve_remote(term.stdin, output, CLIENT_MODULE[])
+    @with ACTIVE_TERM => replyless serve_calls(term.stdin, output, CLIENT_MODULE[])
 end
 
 """
-    serve_remote(input::IO, output::IO, mod::Module; evaluate = as_client_code)
+    serve_calls(input::IO, output::IO, mod::Module; evaluate = as_client_code)
 
-Serve remote calls from `input` on `output` until `input` ends, `mod` being
+Serve worker calls from `input` on `output` until `input` ends, `mod` being
 the caller's `Main`. Each request runs in `evaluate(thunk)`.
 """
-function serve_remote(input::IO, output::IO, mod::Module; evaluate = as_client_code)
+function serve_calls(input::IO, output::IO, mod::Module; evaluate = as_client_code)
     incoming = ModuleSerializer(mod)
     outgoing = ModuleSerializer(mod)
-    send_frame(output, encode_frame(outgoing, REMOTE_HELLO))
+    send_frame(output, encode_frame(outgoing, CALL_HELLO))
     while (payload = receive_frame(input)) !== nothing
         # The latest world throughout, so what a request defines is seen as its reply is made.
         reply = try
@@ -57,7 +57,7 @@ function perform_request(request::Tuple, mod::Module)
         is_definition = value isa Function && parentmodule(value) === mod && !startswith(String(nameof(value)), '#')
         if is_definition nothing else value end
     else
-        throw(ArgumentError("unknown remote request $(repr(kind)): the caller's DaemonicCabal differs from this worker's"))
+        throw(ArgumentError("unknown worker-call request $(repr(kind)): the caller's DaemonicCabal differs from this worker's"))
     end
 end
 
