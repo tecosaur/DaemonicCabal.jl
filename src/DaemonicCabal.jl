@@ -10,7 +10,7 @@ using Serialization
 export @worker, workercall
 
 @static if VERSION >= v"1.11"
-    eval(Expr(:public, :install, :uninstall, :connect, :Connection, :WorkerException, :ConnectionError, :VersionMismatch))
+    eval(Expr(:public, :install, :uninstall, :connect, :Connection, :WorkerException, :ConnectionError, :UndecodableReply, :VersionMismatch))
 end
 
 const EXE = Sys.iswindows() ? ".exe" : ""

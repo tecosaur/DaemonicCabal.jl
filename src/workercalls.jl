@@ -51,6 +51,17 @@ struct ConnectionError <: Exception
 end
 
 """
+    UndecodableReply <: Exception
+
+A worker call's value that could not be deserialized here, for `cause`:
+a type defined only in the worker, or a package this session can't load.
+"""
+struct UndecodableReply <: Exception
+    connection::String
+    cause::Any
+end
+
+"""
     VersionMismatch <: Exception
 
 A worker whose call protocol, Julia, or `Serialization` format
@@ -175,6 +186,12 @@ function Base.showerror(io::IO, e::ConnectionError)
           e.exitcode, "; connect again to carry on")
 end
 
+function Base.showerror(io::IO, e::UndecodableReply)
+    print(io, "UndecodableReply: the value from ", e.connection, " can't be deserialized here: ")
+    showerror(io, e.cause)
+    print(io, "\nReturn it as Base types, or define or load its type in this session too")
+end
+
 function Base.showerror(io::IO, e::VersionMismatch)
     print(io, "VersionMismatch: the worker at ", e.connection, " can't serve this DaemonicCabal: ")
     theirs = e.theirs
@@ -202,7 +219,13 @@ function request(conn::Connection, message)
             end
             rethrow()
         end
-        reply = decode_frame(conn.incoming, payload)
+        # Read whole, so the stream stays in step.
+        reply = try
+            decode_frame(conn.incoming, payload)
+        catch err
+            err isa CtrlC && rethrow()
+            throw(UndecodableReply(description(conn), err))
+        end
         first(reply) === :value && return last(reply)
         _, text, exception_payload = reply
         # The text stands in for an exception that won't deserialize here.
