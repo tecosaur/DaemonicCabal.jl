@@ -7,6 +7,10 @@ const SERVE_CALLS = """
         worker.serve_calls()
     end"""
 
+# A Ctrl-C reaching the caller; from 1.15 a cancellation, which stays cancelled.
+const Cancellation = @static if isdefined(Base, :CancellationRequest) Base.CancellationRequest else Union{} end
+const CtrlC = Union{InterruptException, Cancellation}
+
 """
     Connection
 
@@ -143,7 +147,7 @@ function Connection(cmd::Cmd; address = nothing, project = nothing, session = no
         decode_frame(conn.incoming, payload)
     catch err
         kill(process)
-        err isa InterruptException && rethrow()
+        err isa CtrlC && rethrow()
         # Undecodable, it is no hello of ours.
         throw(VersionMismatch(description(conn), CALL_HELLO, nothing))
     end
@@ -195,7 +199,7 @@ function request(conn::Connection, message)
         catch err
             err isa Union{EOFError, Base.IOError} && throw(ended(conn))
             # Anything else leaves the stream out of step, for good.
-            if !(err isa InterruptException)
+            if !(err isa CtrlC)
                 kill(conn.process)
                 wait(conn.process)
             end
@@ -208,7 +212,7 @@ function request(conn::Connection, message)
         exception = try
             decode_frame(ModuleSerializer(Main), exception_payload)
         catch err
-            err isa InterruptException && rethrow()
+            err isa CtrlC && rethrow()
             nothing
         end
         throw(WorkerException(description(conn), text, exception))
@@ -216,31 +220,38 @@ function request(conn::Connection, message)
 end
 
 # Each frame sent has its reply read whole, a Ctrl-C meanwhile interrupting
-# the worker call instead, so the stream stays in step. Only its steps let one
-# in: a handler entered unshielded could itself be cut short by the next.
+# the worker call instead, so the stream stays in step. Only the wait for the
+# reply lets one in: a handler entered unshielded could itself be cut short by
+# the next, and from 1.15 a write cut short leaves its frame unsent.
 function exchange(conn::Connection, frame::Vector{UInt8})
-    function completed(step)
+    # The Ctrl-C that cut `step` short, sent on to the worker's call.
+    function ctrl_c_in(step)
         try
-            reenable_sigint(step)
-            true
+            step()
+            nothing
         catch err
-            err isa InterruptException || rethrow()
+            err isa CtrlC || rethrow()
             if Sys.iswindows()
                 kill(conn.process)
                 rethrow()
             end
             kill(conn.process, Base.SIGINT)
-            false
+            err
         end
     end
-    payload, interrupted = disable_sigint() do
-        local interrupted = !completed(() -> write(conn.process, frame))
-        while !completed(() -> eof(conn.process))
-            interrupted = true
+    payload, ctrl_c = disable_sigint() do
+        # Only an interrupt thrown into the task reaches the write.
+        local ctrl_c = ctrl_c_in(() -> write(conn.process, frame))
+        # Each of a burst is sent on, as a tight loop takes several; but a
+        # cancellation stays cancelled, so the reply is then awaited held off.
+        while !(ctrl_c isa Cancellation)
+            another = ctrl_c_in(() -> reenable_sigint(() -> eof(conn.process)))
+            isnothing(another) && break
+            ctrl_c = another
         end
-        (read_frame(conn.process), interrupted)
+        (read_frame(conn.process), ctrl_c)
     end
-    interrupted && throw(InterruptException())
+    isnothing(ctrl_c) || throw(ctrl_c)
     payload
 end
 
