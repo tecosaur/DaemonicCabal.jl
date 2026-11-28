@@ -216,29 +216,30 @@ function request(conn::Connection, message)
 end
 
 # Each frame sent has its reply read whole, a Ctrl-C meanwhile interrupting
-# the worker call instead, so the stream stays in step.
+# the worker call instead, so the stream stays in step. Only its steps let one
+# in: a handler entered unshielded could itself be cut short by the next.
 function exchange(conn::Connection, frame::Vector{UInt8})
-    interrupted = false
-    unsent = true
-    while true
+    function completed(step)
         try
-            if unsent
-                unsent = false
-                write(conn.process, frame)
-            end
-            eof(conn.process)
-            break
+            reenable_sigint(step)
+            true
         catch err
             err isa InterruptException || rethrow()
-            interrupted = true
             if Sys.iswindows()
                 kill(conn.process)
                 rethrow()
             end
             kill(conn.process, Base.SIGINT)
+            false
         end
     end
-    payload = disable_sigint(() -> read_frame(conn.process))
+    payload, interrupted = disable_sigint() do
+        local interrupted = !completed(() -> write(conn.process, frame))
+        while !completed(() -> eof(conn.process))
+            interrupted = true
+        end
+        (read_frame(conn.process), interrupted)
+    end
     interrupted && throw(InterruptException())
     payload
 end

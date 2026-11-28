@@ -74,6 +74,9 @@ end
 # Only a client's code is in a cancelled scope, so nothing else needs holding off.
 shielded(@nospecialize(f)) = @with Base.CANCEL_TOKEN => nothing f()
 
+# Only `as_client_code`'s scope is cancelled, so nothing is let in here.
+interruptible(@nospecialize(f)) = f()
+
 # No Ctrl-C is a signal, so none lands on the worker's own tasks.
 pass_interrupt() = nothing
 

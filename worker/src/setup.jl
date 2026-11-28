@@ -257,6 +257,8 @@ else
         end
     end
     shielded(f) = Base.disable_sigint(f)
+    # Within `shielded`, where a Ctrl-C may land: one held off meanwhile is thrown at once.
+    interruptible(f) = Base.reenable_sigint(f)
     function pass_interrupt()
         for (; task) in @lock STATE.lock copy(EXECUTING)
             # A task not held to thread 0 (the REPL pre-warm's) is none a Ctrl-C was for.

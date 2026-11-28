@@ -33,15 +33,19 @@ the caller's `Main`. Each request runs in `evaluate(thunk)`.
 function serve_calls(input::IO, output::IO, mod::Module; evaluate = as_client_code)
     incoming = ModuleSerializer(mod)
     outgoing = ModuleSerializer(mod)
-    send_frame(output, encode_frame(outgoing, CALL_HELLO))
-    while (payload = receive_frame(input)) !== nothing
-        # The latest world throughout, so what a request defines is seen as its reply is made.
-        reply = try
-            (:value, evaluate(() -> perform_request(Base.invokelatest(decode_frame, incoming, payload), mod)))
-        catch
-            unbroken(() -> Base.invokelatest(error_reply, mod))
+    # A Ctrl-C is let in only to the waits for a request, which pass it on, and
+    # the request itself: a handler entered unshielded could be cut short by the next.
+    shielded() do
+        send_frame(output, encode_frame(outgoing, CALL_HELLO))
+        while (payload = receive_frame(input)) !== nothing
+            # The latest world throughout, so what a request defines is seen as its reply is made.
+            reply = try
+                (:value, evaluate(() -> interruptible(() -> perform_request(Base.invokelatest(decode_frame, incoming, payload), mod))))
+            catch
+                Base.invokelatest(error_reply, mod)
+            end
+            send_frame(output, Base.invokelatest(encode_reply, outgoing, reply, mod))
         end
-        send_frame(output, unbroken(() -> Base.invokelatest(encode_reply, outgoing, reply, mod)))
     end
 end
 
@@ -84,9 +88,10 @@ function encode_reply(s::ModuleSerializer, reply::Tuple, mod::Module)
 end
 
 # Nothing at the input's end. Only the waits can be interrupted, and are
-# retried, so a frame is never half read.
+# retried, so a frame is never half read; one held off, a burst would
+# accumulate into a force-throw.
 function receive_frame(input::IO)
-    await(n) = uninterrupted(() -> shielded(() -> Base.wait_readnb(input, n)))
+    await(n) = uninterrupted(() -> interruptible(() -> Base.wait_readnb(input, n)))
     await(8)
     bytesavailable(input) < 8 && return nothing
     payload_length = Int(ltoh(read(input, UInt64)))
@@ -95,26 +100,15 @@ function receive_frame(input::IO)
     read(input, payload_length)
 end
 
-# One write queues the frame whole, so an interrupted wait for it loses
-# nothing, but libuv writes on from `frame`: kept until a flush finds it sent.
+# One write queues the frame whole, so a wait for it cut short (by an injected
+# or forced interrupt, which no shield holds off) loses nothing, but libuv
+# writes on from `frame`: kept until a flush finds it sent.
 function send_frame(output::IO, frame::Vector{UInt8})
     GC.@preserve frame try
-        shielded(() -> write(output, frame))
+        write(output, frame)
     catch err
         err isa InterruptException || rethrow()
         pass_interrupt()
-        uninterrupted(() -> shielded(() -> flush(output)))
+        uninterrupted(() -> flush(output))
     end
-end
-
-# `f` run to its end, a Ctrl-C held off it passed on after.
-function unbroken(f)
-    result = Ref{Any}()
-    try
-        shielded(() -> result[] = f())
-    catch err
-        err isa InterruptException && isassigned(result) || rethrow()
-        pass_interrupt()
-    end
-    result[]
 end
