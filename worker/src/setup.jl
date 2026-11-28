@@ -1005,7 +1005,11 @@ function runworker(socketpath::String, conductor_address::String, worker_id::Int
         end
     catch err
         # Conductor disconnect is a clean end; anything else is a worker fault.
-        if !(err isa EOFError || err isa Base.IOError)
+        if err isa ProtocolMismatch
+            # Its last line, so the conductor can tell the client.
+            println(stderr, sprint(showerror, err))
+            exit_code = 1
+        elseif !(err isa EOFError || err isa Base.IOError)
             @error "Worker error" exception=(err, catch_backtrace())
             exit_code = 1
         end

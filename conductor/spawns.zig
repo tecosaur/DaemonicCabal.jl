@@ -192,6 +192,19 @@ pub fn failSpawn(c: *Conductor, p: *PendingSpawn, err: anyerror) void {
     settleSpawn(c, p, .{ .refuse = .{ .err = err, .output = output } });
 }
 
+/// A worker gone at its first exchange failed to start, as one of another
+/// protocol does: what it wrote, read until it closes its stderr, says why.
+fn refuseDeparted(c: *Conductor, p: *PendingSpawn, w: *worker.Worker) void {
+    if (w.stderrFd()) |fd| {
+        c.event_loop.unwatchFd(@intFromPtr(w) | tag_worker_stderr, fd);
+        while (platform.waitReadable(fd, main.end_probe_ms) and c.drainStderr(w, false)) {}
+    }
+    var output_buf: [1024]u8 = undefined;
+    const output = w.recent.tail(.worker, 8, &output_buf);
+    retire.enqueueKill(c, w);
+    settleSpawn(c, p, .{ .refuse = .{ .err = error.WorkerExitedEarly, .output = output } });
+}
+
 pub fn completeSpawn(c: *Conductor, p: *PendingSpawn, connected: worker.Worker) void {
     detachSpawn(c, p);
     p.spawn.listener.close(c.io);
@@ -213,7 +226,8 @@ pub fn completeSpawn(c: *Conductor, p: *PendingSpawn, connected: worker.Worker) 
         },
         .client => |hold| {
             // For its version, as the reserve's first ping is.
-            if (!w.answersWithin(main.end_probe_ms)) w.log("no first pong, so its Julia's version is unknown", .{});
+            const answered = w.answersWithin(main.end_probe_ms) catch return refuseDeparted(c, p, w);
+            if (!answered) w.log("no first pong, so its Julia's version is unknown", .{});
             const list = assign.getWorkerList(c, hold.worker_key) catch |err| return settleSpawn(c, p, .{ .refuse = .{ .err = err } });
             // One the client won't run on doesn't take its session.
             const label = if (hold.request.julia.runsOn(w.julia_version)) assign.labelOf(&hold.request) else null;

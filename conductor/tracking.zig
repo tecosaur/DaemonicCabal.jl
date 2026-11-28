@@ -155,7 +155,7 @@ pub fn endClients(c: *Conductor, w: *worker.Worker, ids: []const u32) Ending {
     var ending: Ending = .ended;
     while (true) {
         c.event_loop.cancelPendingPing(w);
-        if (w.answersWithin(end_probe_ms)) {
+        if (w.answersWithin(end_probe_ms) catch false) {
             const synced = syncCounts(c, w) catch |err| switch (err) {
                 error.SyncFailed => return .retired,
                 else => return ending,

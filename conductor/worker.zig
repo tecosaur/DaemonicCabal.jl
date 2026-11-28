@@ -717,12 +717,13 @@ pub const Worker = struct {
     }
 
     /// Whether the worker answers a ping within `timeout_ms`, so its message
-    /// loop is free and a request now is answered at once. An unanswered
-    /// ping's pong comes late, and is skipped as any late pong is.
-    pub fn answersWithin(self: *Worker, timeout_ms: u32) bool {
+    /// loop is free and a request now is answered at once: `EndOfStream` if
+    /// it is gone. An unanswered ping's pong comes late, and is skipped as any
+    /// late pong is.
+    pub fn answersWithin(self: *Worker, timeout_ms: u32) error{EndOfStream}!bool {
         self.sendPing();
         while (platform.waitReadable(self.socket, timeout_ms)) {
-            const pong = self.readPong() catch return false;
+            const pong = self.readPong() catch |err| return if (err == error.EndOfStream) error.EndOfStream else false;
             if (pong.seq == self.ping_seq) return true;
         }
         return false;

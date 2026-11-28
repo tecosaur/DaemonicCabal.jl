@@ -914,7 +914,7 @@ fn leaveFollow(c: *Conductor, sub: *Subscriber) void {
 
 /// `.transcript` once attached.
 fn attach(c: *Conductor, sub: *Subscriber, w: *worker.Worker, follow: bool) Preview {
-    if (w.ping_pending or !w.answersWithin(probe_timeout_ms)) return .{ .busy = c.currentTime() };
+    if (w.ping_pending or !(w.answersWithin(probe_timeout_ms) catch false)) return .{ .busy = c.currentTime() };
     const a = openAttachment(c, w, follow, sub.term.size) catch |err| {
         std.debug.print("Status: watching worker {d}'s session failed: {}\n", .{ w.id, err });
         return .{ .failed = c.currentTime() };

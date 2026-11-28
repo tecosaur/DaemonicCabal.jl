@@ -43,10 +43,28 @@ struct MessageHeader
     payload_len::UInt32
 end
 
+"""
+    ProtocolMismatch <: Exception
+
+A conductor whose greeting, `magic`, is not this worker's protocol: its
+binary and this worker come from different versions of DaemonicCabal.
+"""
+struct ProtocolMismatch <: Exception
+    magic::UInt32
+end
+
+function Base.showerror(io::IO, e::ProtocolMismatch)
+    # As written, "JDW\x06": its version last.
+    spelt(magic::UInt32) = repr(String(reinterpret(UInt8, [hton(magic)])))
+    print(io, "ProtocolMismatch: the conductor greets as ", spelt(e.magic), ", this worker as ", spelt(PROTOCOL_MAGIC),
+          ": julia-conductor and DaemonWorker come from different versions of DaemonicCabal.",
+          " Reinstall both from one release with `DaemonicCabal.install()`.")
+end
+
 # The conductor's greeting: its magic, then our key.
 function read_greeting(conn::IO)
     magic = read(conn, UInt32)
-    magic == PROTOCOL_MAGIC || error("Invalid protocol magic: $(repr(magic))")
+    magic == PROTOCOL_MAGIC || throw(ProtocolMismatch(magic))
     read(conn, UInt64)
 end
 

@@ -352,7 +352,7 @@ pub fn isWorkerAvailable(c: *Conductor, w: *worker.Worker, interactive: bool, no
 /// it, ending the session, where the client joining it is turned away.
 pub fn answersNow(c: *Conductor, w: *worker.Worker) bool {
     c.event_loop.cancelPendingPing(w);
-    if (w.answersWithin(end_probe_ms)) return true;
+    if (w.answersWithin(end_probe_ms) catch false) return true;
     w.log("too busy to answer a client joining its session", .{});
     return false;
 }
